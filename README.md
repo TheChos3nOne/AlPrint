@@ -35,10 +35,10 @@ Built by **Almoukhtar Amiouni**:
 ## Download & Install
 
 Grab the latest Windows and Android binaries from the **[Releases](../../releases)** page:
-- **`AlPrint_0.1.0_x64-setup.exe`** — Standard Windows installer (NSIS)
-- **`AlPrint_0.1.0_x64_en-US.msi`** — Windows MSI installer
-- **`AlPrint-0.1.0-portable-x64.exe`** — Single-file portable Windows executable (no installation required)
-- **`AlPrint-Android-0.1.0.apk`** — Android mobile app (Android 8.0+ / API 26+)
+- **`AlPrint_0.1.1_x64-setup.exe`** — Standard Windows installer (NSIS)
+- **`AlPrint_0.1.1_x64_en-US.msi`** — Windows MSI installer
+- **`AlPrint-0.1.1-portable-x64.exe`** — Single-file portable Windows executable (no installation required)
+- **`AlPrint-Android-0.1.1.apk`** — Android mobile app (Android 8.0+ / API 26+)
 
 ---
 
