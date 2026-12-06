@@ -394,61 +394,60 @@ object PdfAndOcrService {
     }
 
     /**
-     * Computes 0-based Pass 1 (odd sheets) and Pass 2 (even sheets, with `null` indicating an
-     * automatically appended blank white back sheet when [totalSheets] is odd) indices.
-     * Rear-feed face-up printers feed sheet 1 first when tipping the output stack straight into
-     * the rear tray, so [reversePass2] defaults to `false`; front-cassette/face-down printers
-     * can enable [reversePass2] = true.
+     * Computes 0-based Pass 1 (even back sheets in reverse order: e.g. [null, 3, 1]) and
+     * Pass 2 (odd front sheets: e.g. [4, 2, 0] by default for rear-feed face-up printers,
+     * so the finished stack exits face-up with Page 1 on top in 1-to-N book order).
+     * When [totalSheets] is odd, `null` is placed first in Pass 1 so the trailing sheet feeds on Pass 2.
+     * Setting [reversePass2] = true outputs Pass 2 forward ([0, 2, 4]) for front-tray / face-down printers.
      */
     fun computeManualDuplexOrder(
         totalSheets: Int,
         reversePass2: Boolean = false
-    ): Pair<List<Int>, List<Int?>> {
+    ): Pair<List<Int?>, List<Int>> {
         if (totalSheets <= 0) return Pair(emptyList(), emptyList())
-        val pass1Odd = mutableListOf<Int>()
-        val pass2Even = mutableListOf<Int?>()
+        val oddFront = mutableListOf<Int>()
+        val evenBack = mutableListOf<Int?>()
         for (idx in 0 until totalSheets) {
             if (idx % 2 == 0) {
-                pass1Odd.add(idx)
+                oddFront.add(idx)
             } else {
-                pass2Even.add(idx)
+                evenBack.add(idx)
             }
         }
         if (totalSheets % 2 == 1) {
-            pass2Even.add(null)
+            evenBack.add(null)
         }
-        if (reversePass2) {
-            pass2Even.reverse()
-        }
-        return Pair(pass1Odd, pass2Even)
+        evenBack.reverse()
+        val pass2Front = if (reversePass2) oddFront else oddFront.reversed()
+        return Pair(evenBack, pass2Front)
     }
 
     /**
-     * Splits composed sheets into Pass 1 (odd sheets: 1, 3, 5...) and Pass 2 (even sheets: 2, 4, 6...).
-     * When total sheets is odd (e.g. 1 or 3), automatically appends a blank white sheet to Pass 2
-     * so the user never has to figure out which sheet stays unprinted when reloading the stack.
-     * For Long-Edge (Book Flip) on rear-feed printers, Pass 2 pages are auto-rotated 180°.
+     * Splits composed sheets into Pass 1 (back pages, reversed: e.g. Blank/6, 4, 2) and
+     * Pass 2 (front pages, reversed: e.g. 5, 3, 1 for rear-feed face-up printers).
+     * For Long-Edge (Book Flip), Pass 1 back pages are auto-rotated 180° so tipping the output
+     * stack straight into the rear tray yields upright 1-to-N duplex sheets with Page 1 on top.
      */
     fun splitManualDuplexPasses(
         sheets: List<Bitmap>,
-        rotatePass2_180: Boolean = true,
+        rotatePass1_180: Boolean = true,
         reversePass2: Boolean = false
     ): Pair<List<Bitmap>, List<Bitmap>> {
         if (sheets.isEmpty()) return Pair(emptyList(), emptyList())
         val (pass1Indices, pass2Indices) = computeManualDuplexOrder(sheets.size, reversePass2)
-        val pass1Odd = pass1Indices.map { sheets[it] }
         val sample = sheets.first()
-        val pass2Even = pass2Indices.map { idx ->
+        val pass1Back = pass1Indices.map { idx ->
             if (idx == null) {
                 Bitmap.createBitmap(sample.width, sample.height, Bitmap.Config.ARGB_8888).apply {
                     Canvas(this).drawColor(Color.WHITE)
                 }
             } else {
                 val bmp = sheets[idx]
-                if (rotatePass2_180) ImageProcessor.rotateBitmap(bmp, 180) else bmp
+                if (rotatePass1_180) ImageProcessor.rotateBitmap(bmp, 180) else bmp
             }
         }
-        return Pair(pass1Odd, pass2Even)
+        val pass2Front = pass2Indices.map { idx -> sheets[idx] }
+        return Pair(pass1Back, pass2Front)
     }
 
     /**

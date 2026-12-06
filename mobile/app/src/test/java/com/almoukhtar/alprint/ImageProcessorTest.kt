@@ -118,20 +118,25 @@ class ImageProcessorTest {
 
     @Test
     fun testComputeManualDuplexOrderForRearTrayAndReversed() {
-        // 4 sheets, rear-tray forward Pass 2: Pass 1 = [0, 2], Pass 2 = [1, 3]
+        // 4 sheets default (rear-feed face-up): Pass 1 backs = [3, 1], Pass 2 fronts = [2, 0]
         val (p1Even, p2Even) = PdfAndOcrService.computeManualDuplexOrder(4, reversePass2 = false)
-        assertEquals(listOf(0, 2), p1Even)
-        assertEquals(listOf<Int?>(1, 3), p2Even)
+        assertEquals(listOf<Int?>(3, 1), p1Even)
+        assertEquals(listOf(2, 0), p2Even)
 
-        // 5 sheets, rear-tray forward Pass 2: Pass 1 = [0, 2, 4], Pass 2 = [1, 3, null]
+        // 5 sheets default: Pass 1 backs = [null, 3, 1], Pass 2 fronts = [4, 2, 0]
         val (p1Odd, p2Odd) = PdfAndOcrService.computeManualDuplexOrder(5, reversePass2 = false)
-        assertEquals(listOf(0, 2, 4), p1Odd)
-        assertEquals(listOf<Int?>(1, 3, null), p2Odd)
+        assertEquals(listOf<Int?>(null, 3, 1), p1Odd)
+        assertEquals(listOf(4, 2, 0), p2Odd)
 
-        // 5 sheets, reversed Pass 2 (front-cassette / face-down): Pass 1 = [0, 2, 4], Pass 2 = [null, 3, 1]
-        val (p1Rev, p2Rev) = PdfAndOcrService.computeManualDuplexOrder(5, reversePass2 = true)
-        assertEquals(listOf(0, 2, 4), p1Rev)
-        assertEquals(listOf<Int?>(null, 3, 1), p2Rev)
+        // 5 sheets alternate (front-tray / face-down): Pass 1 backs = [null, 3, 1], Pass 2 fronts = [0, 2, 4]
+        val (p1Alt, p2Alt) = PdfAndOcrService.computeManualDuplexOrder(5, reversePass2 = true)
+        assertEquals(listOf<Int?>(null, 3, 1), p1Alt)
+        assertEquals(listOf(0, 2, 4), p2Alt)
+
+        // 2 sheets default: Pass 1 back = [1], Pass 2 front = [0]
+        val (p1Two, p2Two) = PdfAndOcrService.computeManualDuplexOrder(2, reversePass2 = false)
+        assertEquals(listOf<Int?>(1), p1Two)
+        assertEquals(listOf(0), p2Two)
 
         // 0 sheets: empty
         val (p1Zero, p2Zero) = PdfAndOcrService.computeManualDuplexOrder(0, reversePass2 = false)

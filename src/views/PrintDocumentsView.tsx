@@ -181,6 +181,7 @@ export function PrintDocumentsView({
     flipEdge: "long_edge" | "short_edge";
     rotate180: boolean;
     reversePass2: boolean;
+    pass1PageNumbers: string;
     pass2PageNumbers: string;
   } | null>(null);
 
@@ -386,7 +387,6 @@ export function PrintDocumentsView({
           addedBlankBack = true;
         }
 
-        const oddPaths = paddedPaths.filter((_, i) => i % 2 === 0);
         const evenEntries = paddedPaths
           .map((path, i) => ({
             path,
@@ -394,16 +394,26 @@ export function PrintDocumentsView({
             isBlank: addedBlankBack && i === paddedPaths.length - 1,
           }))
           .filter((_, i) => i % 2 === 1);
-        const orderedEven = manualReversePass2 ? [...evenEntries].reverse() : evenEntries;
-        const evenPaths = orderedEven.map((e) => e.path);
-        const pass2PageNumbers = orderedEven
+        const pass1Entries = [...evenEntries].reverse();
+        const pass1Paths = pass1Entries.map((e) => e.path);
+        const pass1PageNumbers = pass1Entries
           .map((e) => (e.isBlank ? "Blank" : String(e.pageNum)))
           .join(", ");
+
+        const oddEntries = paddedPaths
+          .map((path, i) => ({
+            path,
+            pageNum: i + 1,
+          }))
+          .filter((_, i) => i % 2 === 0);
+        const pass2Entries = manualReversePass2 ? oddEntries : [...oddEntries].reverse();
+        const pass2Paths = pass2Entries.map((e) => e.path);
+        const pass2PageNumbers = pass2Entries.map((e) => String(e.pageNum)).join(", ");
         const rotate180 = manualFlipEdge === "long_edge";
 
         await api.printPages({
           printer_name: activePrinter.name,
-          page_paths: oddPaths,
+          page_paths: pass1Paths,
           copies,
           landscape: orientation === "landscape",
           paper_size_name: paperSize,
@@ -411,16 +421,16 @@ export function PrintDocumentsView({
           duplex: "simplex",
           borderless: marginMode === "none",
           fit_mode: fitMode,
-          job_name: "AlPrint Manual Duplex (Pass 1 - Odd Pages)",
+          job_name: "AlPrint Manual Duplex (Pass 1 - Back Pages)",
           margin_mm: resolvedMarginMm,
           scale_percent: scalePercent,
           dpi: printDpi,
-          rotate_180: false,
+          rotate_180: rotate180,
         });
 
         setManualDuplexModal({
-          pass1Paths: oddPaths,
-          pass2Paths: evenPaths,
+          pass1Paths,
+          pass2Paths,
           paperSize,
           addedBlankBack,
           marginMm: resolvedMarginMm,
@@ -430,9 +440,10 @@ export function PrintDocumentsView({
           flipEdge: manualFlipEdge,
           rotate180,
           reversePass2: manualReversePass2,
+          pass1PageNumbers,
           pass2PageNumbers,
         });
-        onNotify("Pass 1 (odd pages) sent! Follow the reload prompt for Pass 2.");
+        onNotify("Pass 1 (back pages) sent! Follow the reload prompt for Pass 2.");
         return;
       }
 
@@ -477,11 +488,11 @@ export function PrintDocumentsView({
         duplex: "simplex",
         borderless: manualDuplexModal.borderless,
         fit_mode: fitMode,
-        job_name: "AlPrint Manual Duplex (Pass 2 - Even Pages)",
+        job_name: "AlPrint Manual Duplex (Pass 2 - Front Pages)",
         margin_mm: manualDuplexModal.marginMm,
         scale_percent: manualDuplexModal.scalePercent,
         dpi: manualDuplexModal.dpi,
-        rotate_180: manualDuplexModal.rotate180,
+        rotate_180: false,
       });
       setManualDuplexModal(null);
       onActivityUpdated();
@@ -788,7 +799,7 @@ export function PrintDocumentsView({
                     }`}
                   >
                     <div className="font-semibold leading-tight">Long Edge (Book)</div>
-                    <div className="text-[10px] opacity-75">Auto-rotates Pass 2 180°</div>
+                    <div className="text-[10px] opacity-75">Auto-rotates Pass 1 180° · Page 1 on top</div>
                   </button>
                   <button
                     type="button"
@@ -800,7 +811,7 @@ export function PrintDocumentsView({
                     }`}
                   >
                     <div className="font-semibold leading-tight">Short Edge (Notepad)</div>
-                    <div className="text-[10px] opacity-75">No rotation (0°)</div>
+                    <div className="text-[10px] opacity-75">No rotation (0°) · Page 1 on top</div>
                   </button>
                 </div>
                 <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
@@ -810,7 +821,7 @@ export function PrintDocumentsView({
                     onChange={(e) => setManualReversePass2(e.target.checked)}
                     className="rounded accent-indigo-600"
                   />
-                  <span>Reverse Pass 2 order (front-tray / face-down printers)</span>
+                  <span>Alternate Pass 2 order (front-tray / face-down printers)</span>
                 </label>
               </div>
             )}
@@ -961,18 +972,20 @@ export function PrintDocumentsView({
             <div className="rounded-xl bg-indigo-50 dark:bg-indigo-500/15 p-4 space-y-2 text-xs text-slate-700 dark:text-slate-200">
               <div className="font-semibold flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300">
                 <CheckCircle2 className="w-4 h-4" /> Pass 1 ({manualDuplexModal.pass1Paths.length}{" "}
-                odd page(s)) sent to printer!
+                back page(s): {manualDuplexModal.pass1PageNumbers}) sent to printer!
               </div>
               <div className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-white/70 dark:bg-slate-900/50 rounded-lg px-2.5 py-1.5 border border-indigo-200/70 dark:border-indigo-700/60">
                 <div>
                   {manualDuplexModal.flipEdge === "long_edge"
-                    ? "Long Edge · Book Flip (Pass 2 auto-rotated 180°)"
+                    ? "Long Edge · Book Flip (Pass 1 auto-rotated 180°)"
                     : "Short Edge · Notepad Flip (0°)"}
                 </div>
-                <div className="opacity-80">Pass 2 order: {manualDuplexModal.pass2PageNumbers}</div>
+                <div className="opacity-80">
+                  Pass 2 (front pages): {manualDuplexModal.pass2PageNumbers}
+                </div>
               </div>
               <ol className="list-decimal list-inside space-y-1.5 leading-relaxed">
-                <li>Wait until all Pass 1 sheets finish printing.</li>
+                <li>Wait until all Pass 1 back sheets finish printing.</li>
                 <li>
                   Lift the printed stack from the output tray as-is (do <strong>not</strong> reorder
                   or turn pages left-to-right).
@@ -984,15 +997,14 @@ export function PrintDocumentsView({
                   into the tray).
                 </li>
                 <li>
-                  Click <strong>Print Pass 2</strong> below to print the reverse sides (
-                  {manualDuplexModal.pass2PageNumbers})
-                  {manualDuplexModal.addedBlankBack ? " — includes blank back sheet" : ""}.
+                  Click <strong>Print Pass 2 (Front Pages)</strong> below — your finished stack will
+                  exit with <strong>Page 1 on top, face-up, in 1-to-N order</strong>.
                 </li>
               </ol>
               {manualDuplexModal.addedBlankBack && (
                 <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300 bg-white/70 dark:bg-slate-900/50 rounded-lg px-2.5 py-2 border border-indigo-200/70 dark:border-indigo-700/60">
-                  An automatic blank back page was added for the final odd sheet—reload the entire
-                  stack as-is without removing any pages.
+                  An automatic blank sheet was fed first in Pass 1 for the back of the final odd
+                  page—leave it at the bottom of the stack when reloading.
                 </p>
               )}
             </div>
@@ -1009,7 +1021,7 @@ export function PrintDocumentsView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700"
               >
                 <RotateCw className="w-3.5 h-3.5" />
-                {printing ? "Printing..." : "Print Pass 2 (Even Pages)"}
+                {printing ? "Printing..." : "Print Pass 2 (Front Pages)"}
               </button>
             </div>
           </div>

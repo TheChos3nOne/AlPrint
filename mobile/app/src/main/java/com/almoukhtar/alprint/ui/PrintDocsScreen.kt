@@ -112,8 +112,9 @@ fun PrintDocsScreen(
     // Guided Manual 2-Pass Duplex modal state
     var manualPass2Sheets by remember { mutableStateOf<List<Bitmap>?>(null) }
     var manualAddedBlankPage by remember { mutableStateOf(false) }
+    var manualPass1OrderLabel by remember { mutableStateOf("") }
     var manualPass2OrderLabel by remember { mutableStateOf("") }
-    var manualPass2Rotated180 by remember { mutableStateOf(true) }
+    var manualPass1Rotated180 by remember { mutableStateOf(true) }
 
     fun selectedSourceBitmaps(): List<Bitmap> {
         val indices = if (rangeMode == "custom") {
@@ -174,7 +175,7 @@ fun PrintDocsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Pass 1 (Odd Front Pages) has been sent to the print spooler."
+                        text = "Pass 1 (Back Pages: $manualPass1OrderLabel) has been sent to the print spooler."
                     )
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -186,8 +187,8 @@ fun PrintDocsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = if (manualPass2Rotated180) {
-                                    "Long Edge · Book Flip (Pass 2 rotated 180°)"
+                                text = if (manualPass1Rotated180) {
+                                    "Long Edge · Book Flip (Pass 1 rotated 180°)"
                                 } else {
                                     "Short Edge · Notepad Flip (0°)"
                                 },
@@ -196,17 +197,17 @@ fun PrintDocsScreen(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                             Text(
-                                text = "Pass 2 order: $manualPass2OrderLabel",
+                                text = "Pass 2 (front pages): $manualPass2OrderLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
                     Text(
-                        text = "1. Wait until all Pass 1 sheets finish printing.\n" +
+                        text = "1. Wait until all Pass 1 back sheets finish printing.\n" +
                             "2. Lift the printed stack from the output tray as-is (do NOT reorder or turn pages left-to-right).\n" +
                             "3. Tip the stack straight back into the rear input tray with the printed side facing away (back) and the blank side facing you (the edge closest to the printer goes down into the tray).\n" +
-                            "4. Tap 'Print Pass 2' below."
+                            "4. Tap 'Print Pass 2 (Front Pages)' below — your finished stack will exit with Page 1 on top, face-up, in 1-to-N order."
                     )
                     if (manualAddedBlankPage) {
                         Surface(
@@ -215,7 +216,7 @@ fun PrintDocsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Smart Odd-Page Padding: Because your document has an odd number of sheets (${composedSheets.size}), AlPrint automatically appended 1 blank white back page to Pass 2 so you can reload the entire stack as-is without removing the last sheet!",
+                                text = "Smart Odd-Page Padding: Because your document has an odd number of sheets (${composedSheets.size}), AlPrint automatically fed 1 blank sheet first in Pass 1 for the back of the final odd page—leave it at the bottom of the stack when reloading.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(10.dp)
@@ -229,7 +230,7 @@ fun PrintDocsScreen(
                     onClick = {
                         PdfAndOcrService.printBitmapsWithAndroidSpooler(
                             context = context,
-                            jobName = "${docTitle}_Pass2_Back",
+                            jobName = "${docTitle}_Pass2_Front",
                             sheets = pass2,
                             duplexMode = DuplexMode.ONE_SIDED,
                             grayscale = grayscale,
@@ -239,12 +240,12 @@ fun PrintDocsScreen(
                         )
                         onLogPrintJob(
                             "Manual Duplex Pass 2: $docTitle",
-                            "${pass2.size} back sheet(s) sent to printer"
+                            "${pass2.size} front sheet(s) sent to printer"
                         )
                         manualPass2Sheets = null
                     }
                 ) {
-                    Text("Print Pass 2 (${pass2.size} Back Sheet${if (pass2.size == 1) "" else "s"})")
+                    Text("Print Pass 2 (${pass2.size} Front Sheet${if (pass2.size == 1) "" else "s"})")
                 }
             },
             dismissButton = {
@@ -484,7 +485,7 @@ fun PrintDocsScreen(
                         FilterChip(
                             selected = manualReversePass2,
                             onClick = { manualReversePass2 = !manualReversePass2 },
-                            label = { Text("Reverse Pass 2 Order (Front-Tray)") }
+                            label = { Text("Alternate Pass 2 Order (Front-Tray)") }
                         )
                     }
                 }
@@ -703,27 +704,30 @@ fun PrintDocsScreen(
                             marginMode = marginMode,
                             dpi = composeDpi
                         )
-                        if (duplexMode == DuplexMode.MANUAL_TWO_PASS) {
-                            val rotatePass2 = (manualFlipEdge == "long_edge")
-                            val (_, pass2Order) = PdfAndOcrService.computeManualDuplexOrder(
+                        if (duplexMode == DuplexMode.MANUAL_TWO_PASS && hiResSheets.size > 1) {
+                            val rotatePass1 = (manualFlipEdge == "long_edge")
+                            val (pass1Order, pass2Order) = PdfAndOcrService.computeManualDuplexOrder(
                                 totalSheets = hiResSheets.size,
                                 reversePass2 = manualReversePass2
                             )
-                            val (pass1Odd, pass2Even) = PdfAndOcrService.splitManualDuplexPasses(
+                            val (pass1Back, pass2Front) = PdfAndOcrService.splitManualDuplexPasses(
                                 sheets = hiResSheets,
-                                rotatePass2_180 = rotatePass2,
+                                rotatePass1_180 = rotatePass1,
                                 reversePass2 = manualReversePass2
                             )
                             manualAddedBlankPage = (hiResSheets.size % 2 == 1)
-                            manualPass2OrderLabel = pass2Order.joinToString(", ") { idx ->
+                            manualPass1OrderLabel = pass1Order.joinToString(", ") { idx ->
                                 if (idx == null) "Blank" else "${idx + 1}"
                             }
-                            manualPass2Rotated180 = rotatePass2
-                            manualPass2Sheets = pass2Even
+                            manualPass2OrderLabel = pass2Order.joinToString(", ") { idx ->
+                                "${idx + 1}"
+                            }
+                            manualPass1Rotated180 = rotatePass1
+                            manualPass2Sheets = pass2Front
                             PdfAndOcrService.printBitmapsWithAndroidSpooler(
                                 context = context,
-                                jobName = "${docTitle}_Pass1_Front",
-                                sheets = pass1Odd,
+                                jobName = "${docTitle}_Pass1_Back",
+                                sheets = pass1Back,
                                 duplexMode = DuplexMode.ONE_SIDED,
                                 grayscale = grayscale,
                                 landscape = landscape,
@@ -732,7 +736,7 @@ fun PrintDocsScreen(
                             )
                             onLogPrintJob(
                                 "Manual Duplex Pass 1: $docTitle",
-                                "${pass1Odd.size} front sheet(s) • $paperSize • $printDpi DPI"
+                                "${pass1Back.size} back sheet(s) • $paperSize • $printDpi DPI"
                             )
                         } else {
                             PdfAndOcrService.printBitmapsWithAndroidSpooler(
