@@ -12,6 +12,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use models::{
     ActivityEntry, AppStateData, DiagnosticReport, OcrResult, PageEdits, PrintRequest,
     PrinterInfo, PrinterNetworkStatus, ScanPage, ScanRequest, ScannerInfo, ShortcutConfig,
+    UpdateCheckResult,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -270,6 +271,134 @@ fn get_default_scans_dir() -> String {
         .to_string()
 }
 
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn detect_deskew_angle(image_path: String, rotate_deg: i32) -> Result<f32, String> {
+    tokio::task::spawn_blocking(move || {
+        let img = image::open(&image_path)
+            .map_err(|e| format!("Failed opening image for deskew {image_path}: {e}"))?;
+        let deg = ((rotate_deg % 360) + 360) % 360;
+        let rotated = match deg {
+            90 => img.rotate90(),
+            180 => img.rotate180(),
+            270 => img.rotate270(),
+            _ => img,
+        };
+        Ok(image_ops::detect_deskew_angle(&rotated))
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
+fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let clean = trimmed.split('-').next().unwrap_or(trimmed);
+    let mut parts = clean.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+pub(crate) fn is_newer_version(latest: &str, current: &str) -> bool {
+    parse_semver_tuple(latest) > parse_semver_tuple(current)
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .user_agent(format!("AlPrint/{current}"))
+        .build()
+        .map_err(|e| format!("Failed building update client: {e}"))?;
+
+    let resp = client
+        .get("https://api.github.com/repos/TheChos3nOne/AlPrint/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not check for updates: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub Releases returned HTTP {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid update response: {e}"))?;
+
+    let tag_name = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&current)
+        .trim()
+        .to_string();
+    let latest_version = tag_name
+        .trim_start_matches('v')
+        .trim_start_matches('V')
+        .to_string();
+    let release_url = json
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/TheChos3nOne/AlPrint/releases/latest")
+        .to_string();
+    let release_notes = json
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let published_at = json
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let mut download_url = release_url.clone();
+    if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
+        for asset in assets {
+            let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if name.to_lowercase().ends_with("x64-setup.exe") {
+                if let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
+                    download_url = url.to_string();
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(UpdateCheckResult {
+        update_available: is_newer_version(&latest_version, &current),
+        current_version: current,
+        latest_version,
+        release_url,
+        download_url,
+        release_notes,
+        published_at,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer_version;
+
+    #[test]
+    fn test_is_newer_version() {
+        assert!(is_newer_version("v0.1.2", "0.1.1"));
+        assert!(is_newer_version("0.2.0", "0.1.9"));
+        assert!(is_newer_version("1.0.0", "0.9.9"));
+        assert!(!is_newer_version("v0.1.1", "0.1.1"));
+        assert!(!is_newer_version("0.1.0", "0.1.1"));
+        assert!(!is_newer_version("0.1.1", "0.2.0"));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -307,7 +436,10 @@ pub fn run() {
             delete_shortcut,
             log_activity,
             clear_activity,
-            get_default_scans_dir
+            get_default_scans_dir,
+            get_app_version,
+            detect_deskew_angle,
+            check_for_updates
         ])
         .run(tauri::generate_context!())
         .expect("error while running AlPrint Tauri application");

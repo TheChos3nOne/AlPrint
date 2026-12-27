@@ -323,7 +323,206 @@ pub fn stitch_id_card(front: &DynamicImage, back: &DynamicImage) -> DynamicImage
     DynamicImage::ImageRgb8(canvas)
 }
 
-/// Applies non-destructive edits (rotation -> crop -> brightness, contrast, saturation, and filter).
+/// Rotates an RGB image clockwise by `angle_deg` degrees using bilinear interpolation,
+/// expanding the canvas bounding box so no corners are clipped and filling background white.
+pub fn rotate_rgb_bilinear(img: &RgbImage, angle_deg: f32) -> RgbImage {
+    let angle = angle_deg.clamp(-90.0, 90.0);
+    if angle.abs() <= 0.05 {
+        return img.clone();
+    }
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return img.clone();
+    }
+
+    let rad = angle.to_radians();
+    let cos_a = rad.cos();
+    let sin_a = rad.sin();
+
+    let wf = w as f32;
+    let hf = h as f32;
+    let new_w = (wf * cos_a.abs() + hf * sin_a.abs()).ceil().max(1.0) as u32;
+    let new_h = (wf * sin_a.abs() + hf * cos_a.abs()).ceil().max(1.0) as u32;
+
+    let cx_in = (wf - 1.0) * 0.5;
+    let cy_in = (hf - 1.0) * 0.5;
+    let cx_out = (new_w as f32 - 1.0) * 0.5;
+    let cy_out = (new_h as f32 - 1.0) * 0.5;
+
+    let mut out = RgbImage::from_pixel(new_w, new_h, Rgb([255, 255, 255]));
+    let max_x = (w - 1) as f32;
+    let max_y = (h - 1) as f32;
+
+    for oy in 0..new_h {
+        let dy = oy as f32 - cy_out;
+        for ox in 0..new_w {
+            let dx = ox as f32 - cx_out;
+            // Inverse rotation for clockwise-positive screen coordinates (Y down):
+            // sx = cx + dx*cos + dy*sin, sy = cy - dx*sin + dy*cos
+            let sx = cx_in + dx * cos_a + dy * sin_a;
+            let sy = cy_in - dx * sin_a + dy * cos_a;
+
+            if sx < 0.0 || sx > max_x || sy < 0.0 || sy > max_y {
+                continue;
+            }
+
+            let x0 = sx.floor() as u32;
+            let y0 = sy.floor() as u32;
+            let x1 = (x0 + 1).min(w - 1);
+            let y1 = (y0 + 1).min(h - 1);
+            let fx = sx - x0 as f32;
+            let fy = sy - y0 as f32;
+
+            let p00 = img.get_pixel(x0, y0);
+            let p10 = img.get_pixel(x1, y0);
+            let p01 = img.get_pixel(x0, y1);
+            let p11 = img.get_pixel(x1, y1);
+
+            let mut px = [0u8; 3];
+            for c in 0..3 {
+                let top = p00[c] as f32 * (1.0 - fx) + p10[c] as f32 * fx;
+                let bot = p01[c] as f32 * (1.0 - fx) + p11[c] as f32 * fx;
+                let val = top * (1.0 - fy) + bot * fy;
+                px[c] = val.round().clamp(0.0, 255.0) as u8;
+            }
+            out.put_pixel(ox, oy, Rgb(px));
+        }
+    }
+
+    out
+}
+
+/// Detects the clockwise correction angle in degrees (`-30.0..=30.0`, rounded to `0.1°`)
+/// that straightens skewed text lines / horizontal document structure using horizontal
+/// projection profile gradient energy (coarse-to-fine search).
+pub fn detect_deskew_angle(img: &DynamicImage) -> f32 {
+    let (w, h) = img.dimensions();
+    if w < 32 || h < 32 {
+        return 0.0;
+    }
+
+    let max_dim = w.max(h) as f32;
+    let scale = (360.0 / max_dim).min(1.0);
+    let sw = ((w as f32) * scale).round().max(24.0) as u32;
+    let sh = ((h as f32) * scale).round().max(24.0) as u32;
+    let gray = img.resize_exact(sw, sh, FilterType::Triangle).to_luma8();
+
+    // Estimate border background luma and compute Otsu histogram
+    let mut hist = [0u64; 256];
+    let mut border_sum = 0u64;
+    let mut border_count = 0u64;
+    for y in 0..sh {
+        for x in 0..sw {
+            let l = gray.get_pixel(x, y)[0];
+            hist[l as usize] += 1;
+            if x < 4 || x >= sw.saturating_sub(4) || y < 4 || y >= sh.saturating_sub(4) {
+                border_sum += l as u64;
+                border_count += 1;
+            }
+        }
+    }
+    let bg_luma = if border_count > 0 {
+        (border_sum / border_count) as i32
+    } else {
+        245
+    };
+    let otsu = otsu_threshold(&hist, (sw as u64) * (sh as u64)) as i32;
+    let dark_thresh = otsu.min(bg_luma - 18).max(15);
+
+    let cx = sw as f32 * 0.5;
+    let cy = sh as f32 * 0.5;
+    let mut pts: Vec<(f32, f32)> = Vec::new();
+    for y in 1..sh.saturating_sub(1) {
+        for x in 1..sw.saturating_sub(1) {
+            let l = gray.get_pixel(x, y)[0] as i32;
+            if l < dark_thresh {
+                pts.push((x as f32 - cx, y as f32 - cy));
+            }
+        }
+    }
+
+    // Fallback to gradient edges if the scan has very little dark ink (e.g., light forms / photos)
+    let min_ink = ((sw as usize) * (sh as usize)) / 250; // 0.4%
+    if pts.len() < min_ink {
+        pts.clear();
+        for y in 1..sh.saturating_sub(1) {
+            for x in 1..sw.saturating_sub(1) {
+                let gx = (gray.get_pixel(x + 1, y)[0] as i32 - gray.get_pixel(x - 1, y)[0] as i32).abs();
+                let gy = (gray.get_pixel(x, y + 1)[0] as i32 - gray.get_pixel(x, y - 1)[0] as i32).abs();
+                if gx + gy > 42 {
+                    pts.push((x as f32 - cx, y as f32 - cy));
+                }
+            }
+        }
+    }
+
+    if pts.len() < 40 {
+        return 0.0;
+    }
+
+    // Subsample evenly to at most ~8,000 points for instant scoring
+    if pts.len() > 8000 {
+        let step = (pts.len() as f32 / 8000.0).ceil() as usize;
+        pts = pts.into_iter().step_by(step.max(1)).collect();
+    }
+
+    let diag = ((sw as f32) * (sw as f32) + (sh as f32) * (sh as f32)).sqrt().ceil() as usize + 4;
+    let half_diag = diag as f32 * 0.5;
+    let mut proj = vec![0i32; diag];
+
+    let score_angle = |angle_deg: f32, proj_buf: &mut [i32]| -> f64 {
+        proj_buf.fill(0);
+        let rad = angle_deg.to_radians();
+        let sin_a = rad.sin();
+        let cos_a = rad.cos();
+        for &(dx, dy) in &pts {
+            // Clockwise rotation in screen coordinates (Y down): y' = dx*sin + dy*cos
+            let ry = (dx * sin_a + dy * cos_a + half_diag).round() as isize;
+            if ry >= 0 && (ry as usize) < proj_buf.len() {
+                proj_buf[ry as usize] += 1;
+            }
+        }
+        let mut energy = 0f64;
+        for i in 1..proj_buf.len() {
+            let diff = (proj_buf[i] - proj_buf[i - 1]) as f64;
+            energy += diff * diff;
+        }
+        energy
+    };
+
+    let zero_score = score_angle(0.0, &mut proj);
+    let mut best_angle = 0.0f32;
+    let mut best_score = zero_score;
+
+    // Coarse search: -30°..+30° in 1.0° steps
+    for step_i in -30..=30 {
+        let a = step_i as f32;
+        let s = score_angle(a, &mut proj);
+        if s > best_score {
+            best_score = s;
+            best_angle = a;
+        }
+    }
+
+    // Fine search: best_angle ± 1.5° in 0.2° steps
+    let coarse_best = best_angle;
+    for k in -7..=7 {
+        let a = (coarse_best + k as f32 * 0.2).clamp(-30.0, 30.0);
+        let s = score_angle(a, &mut proj);
+        if s > best_score {
+            best_score = s;
+            best_angle = a;
+        }
+    }
+
+    if best_score <= zero_score * 1.03 {
+        return 0.0;
+    }
+
+    (best_angle * 10.0).round() / 10.0
+}
+
+/// Applies non-destructive edits (rotation -> fine straighten -> crop -> brightness, contrast, saturation, and filter).
 /// Rotating before cropping ensures the Crop tab operates in the rotated orientation the user sees.
 pub fn apply_edits(img: &DynamicImage, edits: &PageEdits) -> DynamicImage {
     let mut out = img.clone();
@@ -335,6 +534,11 @@ pub fn apply_edits(img: &DynamicImage, edits: &PageEdits) -> DynamicImage {
         270 => out.rotate270(),
         _ => out,
     };
+
+    if edits.fine_angle_deg.abs() > 0.05 {
+        let rotated = rotate_rgb_bilinear(&out.to_rgb8(), edits.fine_angle_deg);
+        out = DynamicImage::ImageRgb8(rotated);
+    }
 
     if let Some(c) = &edits.crop {
         let (w, h) = out.dimensions();
@@ -713,6 +917,7 @@ mod tests {
         let edits = PageEdits {
             crop: None,
             rotate_deg: 90,
+            fine_angle_deg: 0.0,
             brightness: 0,
             contrast: 10,
             saturation: 0,
@@ -722,6 +927,46 @@ mod tests {
         assert_eq!(out.dimensions(), (100, 200));
         let p_dark = out.to_rgb8().get_pixel(50, 100)[0];
         assert!(p_dark == 0 || p_dark == 255);
+    }
+
+    #[test]
+    fn test_apply_edits_fine_angle_rotates_and_expands_bounds() {
+        let img = RgbImage::from_pixel(200, 100, Rgb([40, 80, 120]));
+        let edits = PageEdits {
+            crop: None,
+            rotate_deg: 0,
+            fine_angle_deg: 45.0,
+            brightness: 0,
+            contrast: 0,
+            saturation: 0,
+            filter: "none".to_string(),
+        };
+        let out = apply_edits(&DynamicImage::ImageRgb8(img), &edits);
+        let (ow, oh) = out.dimensions();
+        assert!(ow > 205 && oh > 205, "expected expanded rotated bounds > 205, got {ow}x{oh}");
+        // Out-of-bounds corner should be filled white
+        assert_eq!(*out.to_rgb8().get_pixel(0, 0), Rgb([255, 255, 255]));
+    }
+
+    #[test]
+    fn test_detect_deskew_angle_recovers_tilted_lines() {
+        // Create crisp synthetic horizontal text-like bars on white paper
+        let mut page = RgbImage::from_pixel(320, 320, Rgb([252, 252, 252]));
+        for row in 0..8 {
+            let y0 = 55 + row * 30;
+            for y in y0..y0 + 7 {
+                for x in 45..275 {
+                    page.put_pixel(x, y, Rgb([20, 20, 20]));
+                }
+            }
+        }
+        // Tilt clockwise by +7.0° -> deskew should recommend roughly -7.0°
+        let tilted = rotate_rgb_bilinear(&page, 7.0);
+        let correction = detect_deskew_angle(&DynamicImage::ImageRgb8(tilted));
+        assert!(
+            correction >= -8.5 && correction <= -5.5,
+            "expected correction in [-8.5, -5.5], got {correction}"
+        );
     }
 
     #[test]

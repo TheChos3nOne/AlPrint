@@ -8,6 +8,7 @@ import {
   RotateCcw,
   RotateCw,
   Sliders,
+  Sparkles,
   Type,
   X,
 } from "lucide-react";
@@ -34,8 +35,13 @@ export function PageEditorModal({
   onSaved,
 }: PageEditorModalProps) {
   const [tab, setTab] = useState<EditorTab>(initialTab);
-  const [edits, setEdits] = useState<PageEdits>({ ...page.edits });
+  const [edits, setEdits] = useState<PageEdits>({
+    ...page.edits,
+    fine_angle_deg: page.edits.fine_angle_deg ?? 0,
+  });
   const [visualRotateDeg, setVisualRotateDeg] = useState<number>(page.edits.rotate_deg);
+  const [isDraggingAngle, setIsDraggingAngle] = useState(false);
+  const [deskewing, setDeskewing] = useState(false);
   const [crop, setCrop] = useState<CropRect>(
     page.edits.crop ?? page.suggested_crop ?? { x: 0.04, y: 0.04, w: 0.92, h: 0.92 }
   );
@@ -274,10 +280,12 @@ export function PageEditorModal({
     .filter(Boolean)
     .join(" ");
 
-  // Auto-fit rotated image cleanly inside stageRef viewport
-  const isOddRot = Math.abs(edits.rotate_deg % 180) === 90;
-  const visW = isOddRot ? imgSize.h : imgSize.w;
-  const visH = isOddRot ? imgSize.w : imgSize.h;
+  // Auto-fit rotated image cleanly inside stageRef viewport for ANY angle (90° steps + ±90° straighten)
+  const fineAngle = edits.fine_angle_deg ?? 0;
+  const totalDeg = edits.rotate_deg + fineAngle;
+  const rad = (totalDeg * Math.PI) / 180;
+  const visW = Math.abs(imgSize.w * Math.cos(rad)) + Math.abs(imgSize.h * Math.sin(rad));
+  const visH = Math.abs(imgSize.w * Math.sin(rad)) + Math.abs(imgSize.h * Math.cos(rad));
   const fitScale = Math.max(
     0.05,
     Math.min(
@@ -289,6 +297,20 @@ export function PageEditorModal({
   const fittedBoxH = Math.round(visH * fitScale);
   const fittedImgW = Math.round(imgSize.w * fitScale);
   const fittedImgH = Math.round(imgSize.h * fitScale);
+  const showGrid = isDraggingAngle || Math.abs(fineAngle) > 0.05;
+
+  const handleAutoDeskew = async () => {
+    setDeskewing(true);
+    setError(null);
+    try {
+      const angle = await api.detectDeskewAngle(page.original_path, edits.rotate_deg);
+      setEdits((prev) => ({ ...prev, fine_angle_deg: angle }));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setDeskewing(false);
+    }
+  };
 
   const CROP_HANDLES: { id: DragHandle; pos: string }[] = [
     { id: "nw", pos: "-top-2 -left-2 cursor-nwse-resize" },
@@ -355,7 +377,7 @@ export function PageEditorModal({
             {tab === "adjust" && (
               <div
                 style={{ width: `${fittedBoxW}px`, height: `${fittedBoxH}px` }}
-                className="relative flex items-center justify-center shrink-0"
+                className="relative flex items-center justify-center shrink-0 overflow-hidden rounded bg-white shadow-md"
               >
                 <img
                   src={previewUrl}
@@ -372,10 +394,24 @@ export function PageEditorModal({
                     maxWidth: "none",
                     maxHeight: "none",
                     filter: cssFilter,
-                    transform: `rotate(${visualRotateDeg}deg)`,
+                    transform: `rotate(${visualRotateDeg + fineAngle}deg)`,
                   }}
-                  className="rounded shadow-md transition-all duration-200 ease-out shrink-0"
+                  className={`shrink-0 ${
+                    isDraggingAngle || Math.abs(fineAngle) > 0.05
+                      ? "transition-none"
+                      : "transition-all duration-200 ease-out"
+                  }`}
                 />
+                {showGrid && (
+                  <div className="pointer-events-none absolute inset-0 border border-indigo-400/50">
+                    <div className="absolute inset-y-0 left-1/3 w-px bg-indigo-400/45" />
+                    <div className="absolute inset-y-0 left-2/3 w-px bg-indigo-400/45" />
+                    <div className="absolute inset-x-0 top-1/3 h-px bg-indigo-400/45" />
+                    <div className="absolute inset-x-0 top-2/3 h-px bg-indigo-400/45" />
+                    <div className="absolute inset-x-0 top-1/2 h-px bg-indigo-500/65" />
+                    <div className="absolute inset-y-0 left-1/2 w-px bg-indigo-500/65" />
+                  </div>
+                )}
               </div>
             )}
 
@@ -383,7 +419,7 @@ export function PageEditorModal({
               <div
                 ref={cropBoxRef}
                 style={{ width: `${fittedBoxW}px`, height: `${fittedBoxH}px` }}
-                className="relative flex items-center justify-center select-none overflow-hidden shrink-0 rounded"
+                className="relative flex items-center justify-center select-none overflow-hidden shrink-0 rounded bg-white shadow-md"
               >
                 <img
                   src={previewUrl}
@@ -400,7 +436,7 @@ export function PageEditorModal({
                     maxWidth: "none",
                     maxHeight: "none",
                     filter: cssFilter,
-                    transform: `rotate(${edits.rotate_deg}deg)`,
+                    transform: `rotate(${totalDeg}deg)`,
                   }}
                   className="block rounded shrink-0 pointer-events-none"
                   draggable={false}
@@ -492,6 +528,61 @@ export function PageEditorModal({
                     </div>
                   </div>
 
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold uppercase tracking-wider text-slate-500">
+                        Straighten
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-700 dark:text-slate-200">
+                          {fineAngle > 0 ? `+${fineAngle.toFixed(1)}°` : `${fineAngle.toFixed(1)}°`}
+                        </span>
+                        {Math.abs(fineAngle) > 0.05 && (
+                          <button
+                            type="button"
+                            onClick={() => setEdits((e) => ({ ...e, fine_angle_deg: 0 }))}
+                            className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            0°
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={-90}
+                      max={90}
+                      step={0.5}
+                      value={fineAngle}
+                      onMouseDown={() => setIsDraggingAngle(true)}
+                      onMouseUp={() => setIsDraggingAngle(false)}
+                      onTouchStart={() => setIsDraggingAngle(true)}
+                      onTouchEnd={() => setIsDraggingAngle(false)}
+                      onBlur={() => setIsDraggingAngle(false)}
+                      onChange={(e) =>
+                        setEdits((prev) => ({
+                          ...prev,
+                          fine_angle_deg: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-indigo-600"
+                    />
+                    <div className="flex justify-between text-[10px] text-slate-400 font-mono -mt-1">
+                      <span>-90°</span>
+                      <span>0°</span>
+                      <span>+90°</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAutoDeskew}
+                      disabled={deskewing}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-xs font-medium hover:bg-indigo-100/70 dark:hover:bg-indigo-500/20 disabled:opacity-50 transition"
+                    >
+                      <Sparkles className={`w-3.5 h-3.5 ${deskewing ? "animate-pulse" : ""}`} />
+                      {deskewing ? "Detecting Skew..." : "Auto-Deskew"}
+                    </button>
+                  </div>
+
                   <div>
                     <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 block mb-2">
                       Enhancement Filter
@@ -551,16 +642,18 @@ export function PageEditorModal({
                   ))}
 
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      setVisualRotateDeg(0);
                       setEdits({
                         crop: null,
                         rotate_deg: 0,
+                        fine_angle_deg: 0,
                         brightness: 0,
                         contrast: 0,
                         saturation: 0,
                         filter: "none",
-                      })
-                    }
+                      });
+                    }}
                     className="w-full py-2 text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg"
                   >
                     Reset All Adjustments

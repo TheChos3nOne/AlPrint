@@ -59,6 +59,7 @@ data class AnnotationStroke(
 
 data class PageEdits(
     val rotation: Int = 0,
+    val fineAngle: Float = 0f,
     val crop: CropRect? = null,
     val suggestedCrop: CropRect? = null,
     val filter: String = "none", // "none", "auto_enhance", "grayscale", "bw_document"

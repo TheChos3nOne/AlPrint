@@ -14,9 +14,13 @@ import com.almoukhtar.alprint.model.AnnotationStroke
 import com.almoukhtar.alprint.model.CropRect
 import com.almoukhtar.alprint.model.PageEdits
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 object ImageProcessor {
 
@@ -273,17 +277,24 @@ object ImageProcessor {
     }
 
     /**
-     * Non-destructive pipeline: applies Rotation -> Crop -> Tone/Color Filter -> Annotations.
+     * Non-destructive pipeline: applies Rotation -> Fine Straighten -> Crop -> Tone/Color Filter -> Annotations.
      * Rotating before cropping ensures that when a user rotates a document and then crops it,
      * the crop coordinates match the rotated orientation shown in the editor.
      */
     fun applyEdits(source: Bitmap, edits: PageEdits): Bitmap {
-        // 1. Rotate first
+        // 1a. 90-degree step rotation
         val normRot = ((edits.rotation % 360) + 360) % 360
         var working = if (normRot != 0) {
             rotateBitmap(source, normRot)
         } else {
             source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+
+        // 1b. Fine straighten angle (-90..+90)
+        if (abs(edits.fineAngle) > 0.05f) {
+            val fine = rotateBitmapFine(working, edits.fineAngle.coerceIn(-90f, 90f))
+            if (fine !== working && working !== source) working.recycle()
+            working = fine
         }
 
         // 2. Crop in the rotated image's coordinate system
@@ -323,6 +334,170 @@ object ImageProcessor {
     fun rotateBitmap(source: Bitmap, degrees: Int): Bitmap {
         val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    }
+
+    /**
+     * Rotates a Bitmap clockwise by an arbitrary fine angle (`-90f..90f`), expanding the canvas
+     * bounds so corners are never clipped and filling empty space with white.
+     */
+    fun rotateBitmapFine(source: Bitmap, degrees: Float): Bitmap {
+        val angle = degrees.coerceIn(-90f, 90f)
+        if (abs(angle) <= 0.05f) return source.copy(Bitmap.Config.ARGB_8888, true)
+        val rad = Math.toRadians(angle.toDouble())
+        val cosA = abs(cos(rad))
+        val sinA = abs(sin(rad))
+        val newW = ceil(source.width * cosA + source.height * sinA).toInt().coerceAtLeast(1)
+        val newH = ceil(source.width * sinA + source.height * cosA).toInt().coerceAtLeast(1)
+
+        val out = Bitmap.createBitmap(newW, newH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+
+        val matrix = Matrix().apply {
+            postTranslate(-source.width / 2f, -source.height / 2f)
+            postRotate(angle)
+            postTranslate(newW / 2f, newH / 2f)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, matrix, paint)
+        return out
+    }
+
+    /**
+     * Pure-Kotlin horizontal projection profile gradient-energy deskew detector.
+     * Returns the clockwise correction angle in degrees (`-30f..30f`, rounded to `0.1°`)
+     * that aligns tilted text lines horizontally, or `0f` if already straight.
+     */
+    fun detectDeskewAngle(pixels: IntArray, width: Int, height: Int): Float {
+        if (width < 24 || height < 24 || pixels.size < width * height) return 0f
+
+        val hist = IntArray(256)
+        var borderSum = 0L
+        var borderCount = 0
+        for (y in 0 until height) {
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val lum = luma(pixels[rowOff + x])
+                hist[lum]++
+                if (x < 4 || x >= width - 4 || y < 4 || y >= height - 4) {
+                    borderSum += lum
+                    borderCount++
+                }
+            }
+        }
+        val bgLuma = if (borderCount > 0) (borderSum / borderCount).toInt() else 245
+        val otsu = otsuThreshold(hist, width * height)
+        val darkThresh = min(otsu, bgLuma - 18).coerceAtLeast(15)
+
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        val ptsX = mutableListOf<Float>()
+        val ptsY = mutableListOf<Float>()
+        for (y in 1 until height - 1) {
+            val rowOff = y * width
+            for (x in 1 until width - 1) {
+                if (luma(pixels[rowOff + x]) < darkThresh) {
+                    ptsX.add(x - cx)
+                    ptsY.add(y - cy)
+                }
+            }
+        }
+
+        val minInk = (width * height) / 250 // 0.4%
+        if (ptsX.size < minInk) {
+            ptsX.clear()
+            ptsY.clear()
+            for (y in 1 until height - 1) {
+                val rowOff = y * width
+                for (x in 1 until width - 1) {
+                    val gx = abs(luma(pixels[rowOff + x + 1]) - luma(pixels[rowOff + x - 1]))
+                    val gy = abs(luma(pixels[(y + 1) * width + x]) - luma(pixels[(y - 1) * width + x]))
+                    if (gx + gy > 42) {
+                        ptsX.add(x - cx)
+                        ptsY.add(y - cy)
+                    }
+                }
+            }
+        }
+
+        if (ptsX.size < 40) return 0f
+
+        val step = if (ptsX.size > 8000) ceil(ptsX.size / 8000.0).toInt().coerceAtLeast(1) else 1
+        val sampleCount = (ptsX.size + step - 1) / step
+        val sx = FloatArray(sampleCount)
+        val sy = FloatArray(sampleCount)
+        var outIdx = 0
+        var i = 0
+        while (i < ptsX.size) {
+            sx[outIdx] = ptsX[i]
+            sy[outIdx] = ptsY[i]
+            outIdx++
+            i += step
+        }
+
+        val diag = ceil(sqrt((width * width + height * height).toDouble())).toInt() + 4
+        val halfDiag = diag * 0.5f
+        val proj = IntArray(diag)
+
+        fun scoreAngle(angleDeg: Float): Double {
+            proj.fill(0)
+            val rad = Math.toRadians(angleDeg.toDouble())
+            val sinA = sin(rad).toFloat()
+            val cosA = cos(rad).toFloat()
+            for (j in 0 until outIdx) {
+                val ry = (sx[j] * sinA + sy[j] * cosA + halfDiag).roundToInt()
+                if (ry in 0 until diag) proj[ry]++
+            }
+            var energy = 0.0
+            for (r in 1 until diag) {
+                val diff = (proj[r] - proj[r - 1]).toDouble()
+                energy += diff * diff
+            }
+            return energy
+        }
+
+        val zeroScore = scoreAngle(0f)
+        var bestAngle = 0f
+        var bestScore = zeroScore
+
+        // Coarse search: -30°..+30° in 1.0° steps
+        for (deg in -30..30) {
+            val s = scoreAngle(deg.toFloat())
+            if (s > bestScore) {
+                bestScore = s
+                bestAngle = deg.toFloat()
+            }
+        }
+
+        // Fine search: bestAngle ± 1.4° in 0.2° steps
+        val coarseBest = bestAngle
+        for (k in -7..7) {
+            val a = (coarseBest + k * 0.2f).coerceIn(-30f, 30f)
+            val s = scoreAngle(a)
+            if (s > bestScore) {
+                bestScore = s
+                bestAngle = a
+            }
+        }
+
+        if (bestScore <= zeroScore * 1.03) return 0f
+        return ((bestAngle * 10f).roundToInt()) / 10f
+    }
+
+    fun detectDeskewAngle(bitmap: Bitmap): Float {
+        val maxDim = max(bitmap.width, bitmap.height).toFloat().coerceAtLeast(1f)
+        val scale = min(1f, 360f / maxDim)
+        val sw = (bitmap.width * scale).roundToInt().coerceAtLeast(24)
+        val sh = (bitmap.height * scale).roundToInt().coerceAtLeast(24)
+        val small = if (bitmap.width != sw || bitmap.height != sh) {
+            Bitmap.createScaledBitmap(bitmap, sw, sh, true)
+        } else {
+            bitmap
+        }
+        val pixels = IntArray(sw * sh)
+        small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+        if (small !== bitmap) small.recycle()
+        return detectDeskewAngle(pixels, sw, sh)
     }
 
     private fun applyColorAndFilter(source: Bitmap, edits: PageEdits): Bitmap {

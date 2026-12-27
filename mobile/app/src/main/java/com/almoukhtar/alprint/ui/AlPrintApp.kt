@@ -21,20 +21,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Scanner
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,7 +51,9 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -80,6 +90,8 @@ import com.almoukhtar.alprint.network.NetworkPrinterService
 import com.almoukhtar.alprint.util.AppStorage
 import com.almoukhtar.alprint.util.ImageProcessor
 import com.almoukhtar.alprint.util.PdfAndOcrService
+import com.almoukhtar.alprint.util.UpdateCheckResult
+import com.almoukhtar.alprint.util.UpdateChecker
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -148,6 +160,54 @@ fun AlPrintApp(
 
     var darkMode by remember { mutableStateOf(storage.isDarkMode()) }
     var activeTab by AlPrintSessionStore::activeTab
+
+    // Version & Updates State
+    val appVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "0.1.2"
+    }
+    var autoCheckUpdates by remember { mutableStateOf(storage.isAutoCheckUpdates()) }
+    var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var checkingUpdates by remember { mutableStateOf(false) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    fun checkUpdatesNow(silent: Boolean = false) {
+        scope.launch {
+            checkingUpdates = true
+            updateError = null
+            val res = UpdateChecker.checkForUpdates(appVersion)
+            res.onSuccess { info ->
+                updateResult = info
+                if (info.updateAvailable) {
+                    Toast.makeText(
+                        context,
+                        "AlPrint v${info.latestVersion} is available!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else if (!silent) {
+                    Toast.makeText(
+                        context,
+                        "You're on the latest version (v${info.currentVersion}).",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }.onFailure { err ->
+                updateError = err.message ?: "Could not check for updates."
+                if (!silent) {
+                    Toast.makeText(context, updateError, Toast.LENGTH_SHORT).show()
+                }
+            }
+            checkingUpdates = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (autoCheckUpdates) {
+            checkUpdatesNow(silent = true)
+        }
+    }
 
     // Wi-Fi Printer & Scanner State
     var printerIp by remember { mutableStateOf(storage.getPrinterIp()) }
@@ -537,7 +597,7 @@ fun AlPrintApp(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "by Almoukhtar Amiouni",
+                                    text = "by Almoukhtar Amiouni • v$appVersion",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -570,6 +630,25 @@ fun AlPrintApp(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                        }
+
+                        // Version & Updates Dialog Button
+                        IconButton(onClick = { showUpdateDialog = true }) {
+                            Box {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Version & Updates"
+                                )
+                                if (updateResult?.updateAvailable == true) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF10B981))
+                                            .align(Alignment.TopEnd)
+                                    )
+                                }
                             }
                         }
 
@@ -888,6 +967,146 @@ fun AlPrintApp(
                     }
                 }
             }
+        }
+
+        if (showUpdateDialog) {
+            AlertDialog(
+                onDismissRequest = { showUpdateDialog = false },
+                title = {
+                    Column {
+                        Text(
+                            text = "AlPrint v$appVersion",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "GNU GPLv3 • by Almoukhtar Amiouni",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Auto-check for updates",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Checks GitHub Releases on startup. Turn off to stay 100% offline.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoCheckUpdates,
+                                onCheckedChange = { enabled ->
+                                    autoCheckUpdates = enabled
+                                    storage.setAutoCheckUpdates(enabled)
+                                }
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val res = updateResult
+                                when {
+                                    checkingUpdates -> {
+                                        Text(
+                                            text = "Checking GitHub Releases...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    updateError != null -> {
+                                        Text(
+                                            text = updateError ?: "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    res?.updateAvailable == true -> {
+                                        Text(
+                                            text = "Update available: v${res.latestVersion}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF10B981)
+                                        )
+                                        if (res.releaseNotes.isNotBlank()) {
+                                            Text(
+                                                text = res.releaseNotes,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier
+                                                    .heightIn(max = 120.dp)
+                                                    .verticalScroll(rememberScrollState())
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(res.downloadUrl))
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Download APK (v${res.latestVersion})")
+                                        }
+                                    }
+                                    res != null -> {
+                                        Text(
+                                            text = "You're up to date (v${res.currentVersion}).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF10B981),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = "No update check run yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { checkUpdatesNow(silent = false) },
+                        enabled = !checkingUpdates
+                    ) {
+                        Text(if (checkingUpdates) "Checking..." else "Check Now")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showUpdateDialog = false }) {
+                        Text("Close")
+                    }
+                }
+            )
         }
     }
 }

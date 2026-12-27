@@ -78,6 +78,8 @@ pub struct CropRect {
 pub struct PageEdits {
     pub crop: Option<CropRect>,
     pub rotate_deg: i32,      // 0, 90, 180, 270
+    #[serde(default)]
+    pub fine_angle_deg: f32,  // -90.0..90.0 fine straighten angle (clockwise positive)
     pub brightness: i32,      // -100..100
     pub contrast: i32,        // -100..100
     pub saturation: i32,      // -100..100
@@ -226,4 +228,15 @@ pub struct AppStateData {
     pub shortcuts: Vec<ShortcutConfig>,
     pub escl_scanners: Vec<EsclScannerConfig>,
     pub recent_activity: Vec<ActivityEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub download_url: String,
+    pub release_notes: String,
+    pub published_at: String,
 }

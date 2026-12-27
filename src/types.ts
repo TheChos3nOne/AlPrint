@@ -67,6 +67,7 @@ export interface CropRect {
 export interface PageEdits {
   crop: CropRect | null;
   rotate_deg: number;
+  fine_angle_deg?: number;
   brightness: number;
   contrast: number;
   saturation: number;
@@ -198,4 +199,14 @@ export interface AppStateData {
   shortcuts: ShortcutConfig[];
   escl_scanners: { id: string; name: string; base_url: string }[];
   recent_activity: ActivityEntry[];
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  download_url: string;
+  release_notes: string;
+  published_at: string;
 }

@@ -80,6 +80,7 @@ pub async fn scan_page(req: ScanRequest) -> Result<Vec<ScanPage>, String> {
         let edits = PageEdits {
             crop: None,
             rotate_deg: 0,
+            fine_angle_deg: 0.0,
             brightness: 0,
             contrast: 0,
             saturation: 0,

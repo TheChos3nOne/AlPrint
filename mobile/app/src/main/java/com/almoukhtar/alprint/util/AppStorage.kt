@@ -23,6 +23,12 @@ class AppStorage(context: Context) {
         prefs.edit().putString("printer_ip", ip.trim()).apply()
     }
 
+    fun isAutoCheckUpdates(): Boolean = prefs.getBoolean("auto_check_updates", true)
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_check_updates", enabled).apply()
+    }
+
     fun loadShortcuts(): List<ShortcutConfig> {
         val raw = prefs.getString("shortcuts_json", null)
         if (raw.isNullOrBlank()) {

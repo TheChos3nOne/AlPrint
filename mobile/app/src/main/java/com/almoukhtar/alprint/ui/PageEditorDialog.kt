@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
@@ -53,6 +54,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +83,8 @@ import com.almoukhtar.alprint.model.CropRect
 import com.almoukhtar.alprint.model.PageEdits
 import com.almoukhtar.alprint.util.ImageProcessor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -104,6 +108,9 @@ fun PageEditorDialog(
 
     var activeTab by remember { mutableStateOf(if (startInCropMode) "crop" else "adjust") }
     var rotation by remember { mutableIntStateOf(initialEdits.rotation) }
+    var fineAngle by remember { mutableFloatStateOf(initialEdits.fineAngle) }
+    var isDeskewing by remember { mutableStateOf(false) }
+    val editorScope = rememberCoroutineScope()
     var filter by remember { mutableStateOf(initialEdits.filter) }
     var brightness by remember { mutableFloatStateOf(initialEdits.brightness) }
     var contrast by remember { mutableFloatStateOf(initialEdits.contrast) }
@@ -134,6 +141,7 @@ fun PageEditorDialog(
     var previewBitmap by remember { mutableStateOf(originalBitmap) }
     LaunchedEffect(
         rotation,
+        fineAngle,
         filter,
         brightness,
         contrast,
@@ -143,9 +151,13 @@ fun PageEditorDialog(
         activeTab,
         annotations.size
     ) {
+        if (abs(fineAngle) > 0.05f) {
+            delay(35)
+        }
         withContext(Dispatchers.Default) {
             val previewEdits = PageEdits(
                 rotation = rotation,
+                fineAngle = fineAngle,
                 crop = if (activeTab == "crop" || !cropEnabled) null else cropRect,
                 filter = filter,
                 brightness = brightness,
@@ -161,6 +173,7 @@ fun PageEditorDialog(
         onSave(
             PageEdits(
                 rotation = rotation,
+                fineAngle = fineAngle,
                 crop = if (cropEnabled) cropRect.clamped() else null,
                 suggestedCrop = initialEdits.suggestedCrop,
                 filter = filter,
@@ -188,6 +201,7 @@ fun PageEditorDialog(
 
     fun resetAll() {
         rotation = 0
+        fineAngle = 0f
         filter = "none"
         brightness = 0f
         contrast = 0f
@@ -195,6 +209,22 @@ fun PageEditorDialog(
         cropRect = CropRect(0.05f, 0.05f, 0.90f, 0.90f)
         cropEnabled = activeTab == "crop"
         annotations.clear()
+    }
+
+    fun runAutoDeskew() {
+        if (isDeskewing) return
+        editorScope.launch {
+            isDeskewing = true
+            val detected = withContext(Dispatchers.Default) {
+                val normRot = ((rotation % 360) + 360) % 360
+                val base = if (normRot != 0) ImageProcessor.rotateBitmap(originalBitmap, normRot) else originalBitmap
+                val angle = ImageProcessor.detectDeskewAngle(base)
+                if (base !== originalBitmap) base.recycle()
+                angle
+            }
+            fineAngle = detected
+            isDeskewing = false
+        }
     }
 
     Dialog(
@@ -220,6 +250,7 @@ fun PageEditorDialog(
                         InteractiveDocumentCanvas(
                             bitmap = previewBitmap,
                             activeTab = activeTab,
+                            showAlignGrid = activeTab == "adjust" && abs(fineAngle) > 0.05f,
                             cropEnabled = cropEnabled,
                             cropRect = cropRect,
                             onCropChange = { cropRect = it.clamped() },
@@ -319,6 +350,10 @@ fun PageEditorDialog(
                             EditorToolControls(
                                 activeTab = activeTab,
                                 rotation = rotation,
+                                fineAngle = fineAngle,
+                                isDeskewing = isDeskewing,
+                                onFineAngleChange = { fineAngle = (it * 2f).roundToInt() / 2f },
+                                onAutoDeskew = { runAutoDeskew() },
                                 previewBitmap = previewBitmap,
                                 cropEnabled = cropEnabled,
                                 cropRect = cropRect,
@@ -464,6 +499,7 @@ fun PageEditorDialog(
                         InteractiveDocumentCanvas(
                             bitmap = previewBitmap,
                             activeTab = activeTab,
+                            showAlignGrid = activeTab == "adjust" && abs(fineAngle) > 0.05f,
                             cropEnabled = cropEnabled,
                             cropRect = cropRect,
                             onCropChange = { cropRect = it.clamped() },
@@ -490,6 +526,10 @@ fun PageEditorDialog(
                             EditorToolControls(
                                 activeTab = activeTab,
                                 rotation = rotation,
+                                fineAngle = fineAngle,
+                                isDeskewing = isDeskewing,
+                                onFineAngleChange = { fineAngle = (it * 2f).roundToInt() / 2f },
+                                onAutoDeskew = { runAutoDeskew() },
                                 previewBitmap = previewBitmap,
                                 cropEnabled = cropEnabled,
                                 cropRect = cropRect,
@@ -535,6 +575,10 @@ fun PageEditorDialog(
 private fun EditorToolControls(
     activeTab: String,
     rotation: Int,
+    fineAngle: Float,
+    isDeskewing: Boolean,
+    onFineAngleChange: (Float) -> Unit,
+    onAutoDeskew: () -> Unit,
     previewBitmap: Bitmap,
     cropEnabled: Boolean,
     cropRect: CropRect,
@@ -619,6 +663,49 @@ private fun EditorToolControls(
         }
 
         "adjust" -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Straighten (${if (fineAngle > 0f) "+" else ""}${String.format(java.util.Locale.US, "%.1f", fineAngle)}°)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (abs(fineAngle) > 0.05f) {
+                        TextButton(
+                            onClick = { onFineAngleChange(0f) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("0°", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onAutoDeskew,
+                        enabled = !isDeskewing,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (isDeskewing) "Detecting..." else "Auto-Deskew", fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
+            Slider(
+                value = fineAngle,
+                onValueChange = onFineAngleChange,
+                valueRange = -90f..90f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -773,6 +860,7 @@ private fun CompactSliderRow(
 private fun InteractiveDocumentCanvas(
     bitmap: Bitmap,
     activeTab: String,
+    showAlignGrid: Boolean = false,
     cropEnabled: Boolean,
     cropRect: CropRect,
     onCropChange: (CropRect) -> Unit,
@@ -903,6 +991,18 @@ private fun InteractiveDocumentCanvas(
             dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
             dstSize = IntSize(drawW.roundToInt(), drawH.roundToInt())
         )
+
+        if (showAlignGrid) {
+            val gColor = Color(0xFF38BDF8).copy(alpha = 0.50f)
+            val cColor = Color(0xFF38BDF8).copy(alpha = 0.72f)
+            val strokeThin = 1.dp.toPx()
+            drawLine(gColor, Offset(left + drawW / 3f, top), Offset(left + drawW / 3f, top + drawH), strokeThin)
+            drawLine(gColor, Offset(left + (drawW * 2f) / 3f, top), Offset(left + (drawW * 2f) / 3f, top + drawH), strokeThin)
+            drawLine(gColor, Offset(left, top + drawH / 3f), Offset(left + drawW, top + drawH / 3f), strokeThin)
+            drawLine(gColor, Offset(left, top + (drawH * 2f) / 3f), Offset(left + drawW, top + (drawH * 2f) / 3f), strokeThin)
+            drawLine(cColor, Offset(left, top + drawH / 2f), Offset(left + drawW, top + drawH / 2f), strokeThin)
+            drawLine(cColor, Offset(left + drawW / 2f, top), Offset(left + drawW / 2f, top + drawH), strokeThin)
+        }
 
         if (activeTab == "markup" && currentPoints.size >= 2) {
             val path = Path()

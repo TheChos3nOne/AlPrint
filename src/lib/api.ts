@@ -13,6 +13,7 @@ import type {
   ScanRequest,
   ScannerInfo,
   ShortcutConfig,
+  UpdateCheckResult,
 } from "../types";
 
 export function toAssetUrl(filePath: string, cacheBust?: number): string {
@@ -113,6 +114,10 @@ export const api = {
     }),
   clearActivity: () => invoke<void>("clear_activity"),
   getDefaultScansDir: () => invoke<string>("get_default_scans_dir"),
+  getAppVersion: () => invoke<string>("get_app_version"),
+  detectDeskewAngle: (imagePath: string, rotateDeg: number) =>
+    invoke<number>("detect_deskew_angle", { imagePath, rotateDeg }),
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
 };
 
 export async function pickFiles(options: {

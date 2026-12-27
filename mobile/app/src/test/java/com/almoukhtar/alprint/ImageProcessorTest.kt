@@ -143,4 +143,50 @@ class ImageProcessorTest {
         assertTrue(p1Zero.isEmpty())
         assertTrue(p2Zero.isEmpty())
     }
+
+    @Test
+    fun testDetectDeskewAngleRecoversTiltedDocument() {
+        val w = 260
+        val h = 260
+        val white = (0xFF shl 24) or (252 shl 16) or (252 shl 8) or 252
+        val black = (0xFF shl 24) or (20 shl 16) or (20 shl 8) or 20
+        val pixels = IntArray(w * h) { white }
+
+        // Draw crisp text-like bars tilted clockwise by +7.0 degrees
+        val tiltRad = Math.toRadians(7.0)
+        val cosT = kotlin.math.cos(tiltRad)
+        val sinT = kotlin.math.sin(tiltRad)
+        val cx = w / 2.0
+        val cy = h / 2.0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val dx = x - cx
+                val dy = y - cy
+                // Inverse rotate into upright page coordinates
+                val ux = dx * cosT + dy * sinT + cx
+                val uy = -dx * sinT + dy * cosT + cy
+                if (ux in 40.0..220.0 && uy in 40.0..220.0) {
+                    val relY = (uy - 40.0) % 28.0
+                    if (relY < 6.0) {
+                        pixels[y * w + x] = black
+                    }
+                }
+            }
+        }
+
+        val correction = ImageProcessor.detectDeskewAngle(pixels, w, h)
+        assertTrue(
+            "Expected deskew correction near -7.0°, got $correction",
+            correction in -8.5f..-5.5f
+        )
+    }
+
+    @Test
+    fun testUpdateCheckerSemverComparison() {
+        assertTrue(com.almoukhtar.alprint.util.UpdateChecker.isNewerVersion("v0.1.2", "0.1.1"))
+        assertTrue(com.almoukhtar.alprint.util.UpdateChecker.isNewerVersion("0.2.0", "0.1.9"))
+        assertTrue(com.almoukhtar.alprint.util.UpdateChecker.isNewerVersion("1.0.0", "0.9.9"))
+        assertTrue(!com.almoukhtar.alprint.util.UpdateChecker.isNewerVersion("v0.1.1", "0.1.1"))
+        assertTrue(!com.almoukhtar.alprint.util.UpdateChecker.isNewerVersion("0.1.0", "0.1.1"))
+    }
 }
