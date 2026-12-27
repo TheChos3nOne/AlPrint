@@ -71,7 +71,7 @@ export function App() {
 
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
-  const [appVersion, setAppVersion] = useState("0.1.2");
+  const [appVersion, setAppVersion] = useState("0.1.3");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("alprint-auto-check-updates");

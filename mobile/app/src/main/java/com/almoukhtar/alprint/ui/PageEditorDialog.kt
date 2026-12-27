@@ -109,6 +109,15 @@ fun PageEditorDialog(
     var activeTab by remember { mutableStateOf(if (startInCropMode) "crop" else "adjust") }
     var rotation by remember { mutableIntStateOf(initialEdits.rotation) }
     var fineAngle by remember { mutableFloatStateOf(initialEdits.fineAngle) }
+    var angleRange by remember {
+        mutableFloatStateOf(
+            when {
+                abs(initialEdits.fineAngle) > 45f -> 90f
+                abs(initialEdits.fineAngle) > 15f -> 45f
+                else -> 15f
+            }
+        )
+    }
     var isDeskewing by remember { mutableStateOf(false) }
     val editorScope = rememberCoroutineScope()
     var filter by remember { mutableStateOf(initialEdits.filter) }
@@ -202,6 +211,7 @@ fun PageEditorDialog(
     fun resetAll() {
         rotation = 0
         fineAngle = 0f
+        angleRange = 15f
         filter = "none"
         brightness = 0f
         contrast = 0f
@@ -223,6 +233,9 @@ fun PageEditorDialog(
                 angle
             }
             fineAngle = detected
+            if (abs(detected) > angleRange) {
+                angleRange = if (abs(detected) > 45f) 90f else 45f
+            }
             isDeskewing = false
         }
     }
@@ -351,8 +364,17 @@ fun PageEditorDialog(
                                 activeTab = activeTab,
                                 rotation = rotation,
                                 fineAngle = fineAngle,
+                                angleRange = angleRange,
                                 isDeskewing = isDeskewing,
-                                onFineAngleChange = { fineAngle = (it * 2f).roundToInt() / 2f },
+                                onFineAngleChange = {
+                                    fineAngle = (it.coerceIn(-90f, 90f) * 10f).roundToInt() / 10f
+                                },
+                                onAngleRangeChange = { newRange ->
+                                    angleRange = newRange
+                                    if (abs(fineAngle) > newRange) {
+                                        fineAngle = fineAngle.coerceIn(-newRange, newRange)
+                                    }
+                                },
                                 onAutoDeskew = { runAutoDeskew() },
                                 previewBitmap = previewBitmap,
                                 cropEnabled = cropEnabled,
@@ -527,8 +549,17 @@ fun PageEditorDialog(
                                 activeTab = activeTab,
                                 rotation = rotation,
                                 fineAngle = fineAngle,
+                                angleRange = angleRange,
                                 isDeskewing = isDeskewing,
-                                onFineAngleChange = { fineAngle = (it * 2f).roundToInt() / 2f },
+                                onFineAngleChange = {
+                                    fineAngle = (it.coerceIn(-90f, 90f) * 10f).roundToInt() / 10f
+                                },
+                                onAngleRangeChange = { newRange ->
+                                    angleRange = newRange
+                                    if (abs(fineAngle) > newRange) {
+                                        fineAngle = fineAngle.coerceIn(-newRange, newRange)
+                                    }
+                                },
                                 onAutoDeskew = { runAutoDeskew() },
                                 previewBitmap = previewBitmap,
                                 cropEnabled = cropEnabled,
@@ -576,8 +607,10 @@ private fun EditorToolControls(
     activeTab: String,
     rotation: Int,
     fineAngle: Float,
+    angleRange: Float,
     isDeskewing: Boolean,
     onFineAngleChange: (Float) -> Unit,
+    onAngleRangeChange: (Float) -> Unit,
     onAutoDeskew: () -> Unit,
     previewBitmap: Bitmap,
     cropEnabled: Boolean,
@@ -697,10 +730,37 @@ private fun EditorToolControls(
                     }
                 }
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (r in listOf(15f, 45f, 90f)) {
+                    FilterChip(
+                        selected = angleRange == r,
+                        onClick = { onAngleRangeChange(r) },
+                        label = { Text("±${r.toInt()}°", fontSize = 11.sp, maxLines = 1) }
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onFineAngleChange(fineAngle - 0.1f) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("-0.1°", fontSize = 11.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onFineAngleChange(fineAngle + 0.1f) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("+0.1°", fontSize = 11.sp, maxLines = 1)
+                }
+            }
             Slider(
-                value = fineAngle,
+                value = fineAngle.coerceIn(-angleRange, angleRange),
                 onValueChange = onFineAngleChange,
-                valueRange = -90f..90f,
+                valueRange = -angleRange..angleRange,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(28.dp)

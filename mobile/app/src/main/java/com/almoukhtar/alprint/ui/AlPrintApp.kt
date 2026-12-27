@@ -165,7 +165,7 @@ fun AlPrintApp(
     val appVersion = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: "0.1.2"
+        }.getOrNull() ?: "0.1.3"
     }
     var autoCheckUpdates by remember { mutableStateOf(storage.isAutoCheckUpdates()) }
     var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }

@@ -1,6 +1,6 @@
 [package]
 name = "alprint"
-version = "0.1.2"
+version = "0.1.3"
 description = "AlPrint — Universal offline print & scan studio by Almoukhtar Amiouni"
 authors = ["Almoukhtar Amiouni"]
 license = "GPL-3.0-only"

@@ -41,6 +41,10 @@ export function PageEditorModal({
   });
   const [visualRotateDeg, setVisualRotateDeg] = useState<number>(page.edits.rotate_deg);
   const [isDraggingAngle, setIsDraggingAngle] = useState(false);
+  const [angleRange, setAngleRange] = useState<15 | 45 | 90>(() => {
+    const a = Math.abs(page.edits.fine_angle_deg ?? 0);
+    return a > 45 ? 90 : a > 15 ? 45 : 15;
+  });
   const [deskewing, setDeskewing] = useState(false);
   const [crop, setCrop] = useState<CropRect>(
     page.edits.crop ?? page.suggested_crop ?? { x: 0.04, y: 0.04, w: 0.92, h: 0.92 }
@@ -299,12 +303,21 @@ export function PageEditorModal({
   const fittedImgH = Math.round(imgSize.h * fitScale);
   const showGrid = isDraggingAngle || Math.abs(fineAngle) > 0.05;
 
+  const setFineAngle = (next: number) => {
+    const clamped = Math.max(-90, Math.min(90, next));
+    const rounded = Math.round(clamped * 10) / 10;
+    if (Math.abs(rounded) > angleRange) {
+      setAngleRange(Math.abs(rounded) > 45 ? 90 : 45);
+    }
+    setEdits((prev) => ({ ...prev, fine_angle_deg: rounded }));
+  };
+
   const handleAutoDeskew = async () => {
     setDeskewing(true);
     setError(null);
     try {
       const angle = await api.detectDeskewAngle(page.original_path, edits.rotate_deg);
-      setEdits((prev) => ({ ...prev, fine_angle_deg: angle }));
+      setFineAngle(angle);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -540,7 +553,7 @@ export function PageEditorModal({
                         {Math.abs(fineAngle) > 0.05 && (
                           <button
                             type="button"
-                            onClick={() => setEdits((e) => ({ ...e, fine_angle_deg: 0 }))}
+                            onClick={() => setFineAngle(0)}
                             className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
                           >
                             0°
@@ -548,29 +561,63 @@ export function PageEditorModal({
                         )}
                       </div>
                     </div>
-                    <input
-                      type="range"
-                      min={-90}
-                      max={90}
-                      step={0.5}
-                      value={fineAngle}
-                      onMouseDown={() => setIsDraggingAngle(true)}
-                      onMouseUp={() => setIsDraggingAngle(false)}
-                      onTouchStart={() => setIsDraggingAngle(true)}
-                      onTouchEnd={() => setIsDraggingAngle(false)}
-                      onBlur={() => setIsDraggingAngle(false)}
-                      onChange={(e) =>
-                        setEdits((prev) => ({
-                          ...prev,
-                          fine_angle_deg: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-indigo-600"
-                    />
-                    <div className="flex justify-between text-[10px] text-slate-400 font-mono -mt-1">
-                      <span>-90°</span>
+                    <div className="grid grid-cols-3 gap-1">
+                      {([15, 45, 90] as const).map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => {
+                            setAngleRange(r);
+                            if (Math.abs(fineAngle) > r) {
+                              setFineAngle(Math.sign(fineAngle) * r);
+                            }
+                          }}
+                          className={`py-1 rounded-md text-[10px] font-mono font-medium border transition ${
+                            angleRange === r
+                              ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300"
+                              : "border-slate-200 dark:border-slate-700 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          }`}
+                        >
+                          ±{r}°
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFineAngle(fineAngle - 0.1)}
+                        title="Nudge -0.1°"
+                        className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-mono hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        -0.1°
+                      </button>
+                      <input
+                        type="range"
+                        min={-angleRange}
+                        max={angleRange}
+                        step={angleRange === 15 ? 0.1 : angleRange === 45 ? 0.2 : 0.5}
+                        value={Math.max(-angleRange, Math.min(angleRange, fineAngle))}
+                        onMouseDown={() => setIsDraggingAngle(true)}
+                        onMouseUp={() => setIsDraggingAngle(false)}
+                        onTouchStart={() => setIsDraggingAngle(true)}
+                        onTouchEnd={() => setIsDraggingAngle(false)}
+                        onBlur={() => setIsDraggingAngle(false)}
+                        onChange={(e) => setFineAngle(Number(e.target.value))}
+                        className="flex-1 min-w-0 accent-indigo-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFineAngle(fineAngle + 0.1)}
+                        title="Nudge +0.1°"
+                        className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-mono hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        +0.1°
+                      </button>
+                    </div>
+                    <div className="flex justify-between text-[10px] text-slate-400 font-mono -mt-1 px-11">
+                      <span>-{angleRange}°</span>
                       <span>0°</span>
-                      <span>+90°</span>
+                      <span>+{angleRange}°</span>
                     </div>
                     <button
                       type="button"
@@ -644,6 +691,7 @@ export function PageEditorModal({
                   <button
                     onClick={() => {
                       setVisualRotateDeg(0);
+                      setAngleRange(15);
                       setEdits({
                         crop: null,
                         rotate_deg: 0,
